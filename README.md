@@ -1,3 +1,5 @@
+Import to Reaper: https://raw.githubusercontent.com/HEXCODE89/lowtide-ce-3b---vst3-bass-chorus-ensemble/main/index.xml 
+
 # LowTide CE-3B — VST3 Bass Chorus Ensemble
 
 A native **C++20 / JUCE 8 VST3, Audio Unit (AU), and Standalone** bass chorus ensemble plugin engineered for **REAPER** and modern DAWs — paired with an interactive Web Audio prototype.
