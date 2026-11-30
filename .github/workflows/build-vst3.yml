@@ -1,0 +1,67 @@
+name: Build LowTide CE-3B VST3
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            generator: "Visual Studio 17 2022"
+            cmake_args: "-A x64"
+            artefact_subdir: "Release"
+          - os: macos-latest
+            platform: macos-universal
+            generator: "Xcode"
+            cmake_args: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
+            artefact_subdir: "Release"
+          - os: ubuntu-24.04
+            platform: linux-x64
+            generator: "Unix Makefiles"
+            cmake_args: "-DCMAKE_BUILD_TYPE=Release"
+            artefact_subdir: ""
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux JUCE dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libfreetype6-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev libgtk-3-dev \
+            pkg-config
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build -G "${{ matrix.generator }}" ${{ matrix.cmake_args }} -DLOWTIDE_BUILD_TESTS=ON
+
+      - name: Build VST3 & Standalone
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Run DSP Verification Tests
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Upload Built Plugin Artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LowTide-CE-3B-${{ matrix.platform }}
+          path: |
+            build/LowTideCE3B_artefacts/${{ matrix.artefact_subdir }}/VST3/LowTide CE-3B.vst3
+            build/LowTideCE3B_artefacts/${{ matrix.artefact_subdir }}/AU/LowTide CE-3B.component
+            build/LowTideCE3B_artefacts/${{ matrix.artefact_subdir }}/Standalone/*
+          if-no-files-found: warn

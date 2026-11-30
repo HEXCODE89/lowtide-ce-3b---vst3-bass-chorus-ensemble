@@ -1,0 +1,23 @@
+{
+  "name": "LowTide CE-3B — VST3 Bass Chorus Ensemble",
+  "short_name": "LowTide CE-3B",
+  "description": "Photorealistic light-blue Boss Chorus Ensemble bass stompbox.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0D12",
+  "theme_color": "#0B0D12",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/src/assets/images/ce3b_app_icon_1796009506879.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

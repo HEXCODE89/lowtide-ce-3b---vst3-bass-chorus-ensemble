@@ -1,0 +1,493 @@
+desc:LowTide CE-3B Bass Chorus Ensemble
+version:1.0.0
+author:HGTech
+links:
+  Website https://hgtech.info
+about:
+  # LowTide CE-3B — Bass Chorus Ensemble
+  A zero-latency 64-bit Bass Chorus Ensemble modeled after the classic light-blue Boss Bass Chorus lineage.
+  - **24 dB/oct Linkwitz-Riley (LR4) Low Filter (`60-280 Hz`):** Keeps sub-bass fundamentals locked dead-center in mono with zero phase cancellation.
+  - **Dual-Voice Analog BBD Ensemble:** Two MN3007-inspired delay lines (`7.2 ms` & `11.6 ms`) with 4-point Hermite fractional interpolation, opposing capacitor-rounded triangle primary LFO, and asynchronous secondary drift LFO.
+  - **Analog Warmth & Reconstruction Filter:** JFET/NE570 asymmetric pre-shaper, `+2.4 dB @ 1850 Hz` ensemble air shelf, and clock-coupled anti-aliasing LPF tracking depth.
+  - **Stereo A/B (Inv) & Mono Sum Routing:** Hardware-accurate inverted-phase stereo widening that collapses cleanly to mono.
+  - **Interactive Stompbox GUI:** Drag any knob vertically (hold `Shift` for fine mode), click `OUTPUT B` or `CLASSIC/DIMENSION`, or stomp the hinged footswitch to toggle clickless buffered bypass.
+changelog:
+  Initial ReaPack release (v1.0.0) with full 64-bit LR4 + Dual-BBD DSP engine and interactive CE-3B stompbox UI.
+
+slider1:effect_level=68<0,100,0.1>E. Level (%)
+slider2:low_filter_hz=120<60,280,1>Low Filter (Hz)
+slider3:rate_norm=46<0,100,0.1>Rate (%)
+slider4:depth_norm=62<0,100,0.1>Depth (%)
+slider5:stereo_mode=0<0,1,1{Stereo A/B (Inv),Mono Sum}>Output Routing
+slider6:voicing=0<0,1,1{Classic CE-3B,Deep Dimension}>Ensemble Voicing
+slider7:bypass_sw=0<0,1,1{Engaged,Bypassed}>Footswitch Bypass
+
+in_pin:Left Input
+in_pin:Right Input
+out_pin:Left Output
+out_pin:Right Output
+
+@init
+PI = 3.14159265358979323846;
+TWO_PI = 6.28318530717958647692;
+BUTTER_Q = 0.7071067811865475244;
+TANH_NORM = 0.8809509665865456; // tanh(1.38)
+
+function fast_tanh(x) local(e2x) (
+  x = min(max(x, -10.0), 10.0);
+  e2x = exp(2.0 * x);
+  (e2x - 1.0) / (e2x + 1.0);
+);
+
+// 2nd-order TPT State Variable Filter
+function svf_init() instance(ic1, ic2, k, a1, a2, a3) (
+  ic1 = 0; ic2 = 0;
+  k = 1.4142135623730951;
+  a1 = 0; a2 = 0; a3 = 0;
+);
+
+function svf_set(fc, q) instance(k, a1, a2, a3) local(g) (
+  fc = min(max(fc, 15.0), srate * 0.45);
+  g = tan(PI * fc / srate);
+  k = 1.0 / max(q, 0.1);
+  a1 = 1.0 / (1.0 + g * (g + k));
+  a2 = g * a1;
+  a3 = g * a2;
+);
+
+function svf_lp(v0) instance(ic1, ic2, a1, a2, a3) local(v1, v2, v3) (
+  v3 = v0 - ic2;
+  v1 = a1 * ic1 + a2 * v3;
+  v2 = ic2 + a2 * ic1 + a3 * v3;
+  ic1 = 2.0 * v1 - ic1;
+  ic2 = 2.0 * v2 - ic2;
+  v2;
+);
+
+function svf_hp(v0) instance(ic1, ic2, k, a1, a2, a3) local(v1, v2, v3) (
+  v3 = v0 - ic2;
+  v1 = a1 * ic1 + a2 * v3;
+  v2 = ic2 + a2 * ic1 + a3 * v3;
+  ic1 = 2.0 * v1 - ic1;
+  ic2 = 2.0 * v2 - ic2;
+  v0 - k * v1 - v2;
+);
+
+// High-Shelf Biquad (+2.4 dB @ 1850 Hz)
+function shelf_init(fc, gainDb) instance(b0, b1, b2, a1, a2, z1, z2) local(A, w0, cw, sw, alpha, tsa, a0) (
+  fc = min(max(fc, 20.0), srate * 0.45);
+  A = 10 ^ (gainDb / 40.0);
+  w0 = TWO_PI * fc / srate;
+  cw = cos(w0);
+  sw = sin(w0);
+  alpha = sw / (2.0 * BUTTER_Q);
+  tsa = 2.0 * sqrt(A) * alpha;
+  a0 = (A + 1.0) - (A - 1.0) * cw + tsa;
+  b0 = (A * ((A + 1.0) + (A - 1.0) * cw + tsa)) / a0;
+  b1 = (-2.0 * A * ((A - 1.0) + (A + 1.0) * cw)) / a0;
+  b2 = (A * ((A + 1.0) + (A - 1.0) * cw - tsa)) / a0;
+  a1 = (2.0 * ((A - 1.0) - (A + 1.0) * cw)) / a0;
+  a2 = ((A + 1.0) - (A - 1.0) * cw - tsa) / a0;
+  z1 = 0; z2 = 0;
+);
+
+function shelf_proc(x) instance(b0, b1, b2, a1, a2, z1, z2) local(y) (
+  y = b0 * x + z1;
+  z1 = b1 * x - a1 * y + z2;
+  z2 = b2 * x - a2 * y;
+  y;
+);
+
+// 4-point Hermite BBD Delay Line
+function bbd_init(baseAddr, sizePow2) instance(base, mask, widx, lastOut) (
+  base = baseAddr;
+  mask = sizePow2 - 1;
+  widx = 0;
+  lastOut = 0;
+  memset(base, 0, sizePow2);
+);
+
+function bbd_read(delayMs) instance(base, mask, widx) local(dSamp, rPos, iRead, frac, y0, y1, y2, y3, c0, c1, c2, c3) (
+  dSamp = min(max(delayMs * 0.001 * srate, 2.0), mask - 4);
+  rPos = widx - dSamp;
+  iRead = floor(rPos);
+  frac = rPos - iRead;
+  y0 = base[(iRead - 1) & mask];
+  y1 = base[(iRead)     & mask];
+  y2 = base[(iRead + 1) & mask];
+  y3 = base[(iRead + 2) & mask];
+  c0 = y1;
+  c1 = 0.5 * (y2 - y0);
+  c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+  c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+  ((c3 * frac + c2) * frac + c1) * frac + c0;
+);
+
+// Initialize filter banks & BBD lines (8192 samples each -> >42 ms @ 192 kHz)
+lpL1.svf_init(); lpL2.svf_init(); hpL1.svf_init(); hpL2.svf_init();
+lpR1.svf_init(); lpR2.svf_init(); hpR1.svf_init(); hpR2.svf_init();
+aaA.svf_init();  aaB.svf_init();
+airShelf.shelf_init(1850.0, 2.4);
+
+bbdA.bbd_init(0, 8192);
+bbdB.bbd_init(16384, 8192);
+
+// LFO phases
+lfoPriPhase = 0.0;
+lfoSecPhase = 0.27;
+lfoPriVal = 0.0;
+
+// Smoothed parameter states
+s_eLevel = effect_level * 0.01;
+s_fc     = low_filter_hz;
+s_rate   = rate_norm * 0.01;
+s_depth  = depth_norm * 0.01;
+s_active = (bypass_sw < 0.5) ? 1.0 : 0.0;
+s_stereo = (stereo_mode < 0.5) ? 1.0 : 0.0;
+s_dim    = (voicing >= 0.5) ? 1.0 : 0.0;
+
+c_eLevel = 1.0 - exp(-1.0 / (0.012 * srate));
+c_fc     = 1.0 - exp(-1.0 / (0.025 * srate));
+c_rate   = 1.0 - exp(-1.0 / (0.018 * srate));
+c_depth  = 1.0 - exp(-1.0 / (0.015 * srate));
+c_bypass = 1.0 - exp(-1.0 / (0.010 * srate));
+c_dim    = 1.0 - exp(-1.0 / (0.020 * srate));
+
+coeffCounter = 0;
+
+// Rounded triangle harmonic constants
+LFO_C3 = -1.0 / 13.2195729855;
+LFO_C5 =  1.0 / 43.8689135870;
+LFO_C7 = -1.0 / 96.7689531420;
+LFO_NORM = 1.0 / (1.0 - LFO_C3 + LFO_C5 - LFO_C7);
+
+// GUI interaction state
+dragKnob = 0;
+dragStartY = 0;
+dragStartVal = 0;
+prevMouseCap = 0;
+inspectText = "";
+
+@slider
+t_eLevel = effect_level * 0.01;
+t_fc     = low_filter_hz;
+t_rate   = rate_norm * 0.01;
+t_depth  = depth_norm * 0.01;
+t_active = (bypass_sw < 0.5) ? 1.0 : 0.0;
+t_stereo = (stereo_mode < 0.5) ? 1.0 : 0.0;
+t_dim    = (voicing >= 0.5) ? 1.0 : 0.0;
+
+@block
+t_eLevel = effect_level * 0.01;
+t_fc     = low_filter_hz;
+t_rate   = rate_norm * 0.01;
+t_depth  = depth_norm * 0.01;
+t_active = (bypass_sw < 0.5) ? 1.0 : 0.0;
+t_stereo = (stereo_mode < 0.5) ? 1.0 : 0.0;
+t_dim    = (voicing >= 0.5) ? 1.0 : 0.0;
+invSr    = 1.0 / srate;
+
+@sample
+s_eLevel += c_eLevel * (t_eLevel - s_eLevel);
+s_fc     += c_fc     * (t_fc     - s_fc);
+s_rate   += c_rate   * (t_rate   - s_rate);
+s_depth  += c_depth  * (t_depth  - s_depth);
+s_active += c_bypass * (t_active - s_active);
+s_stereo += c_bypass * (t_stereo - s_stereo);
+s_dim    += c_dim    * (t_dim    - s_dim);
+
+(coeffCounter & 7) == 0 ? (
+  lpL1.svf_set(s_fc, BUTTER_Q); lpL2.svf_set(s_fc, BUTTER_Q);
+  hpL1.svf_set(s_fc, BUTTER_Q); hpL2.svf_set(s_fc, BUTTER_Q);
+  lpR1.svf_set(s_fc, BUTTER_Q); lpR2.svf_set(s_fc, BUTTER_Q);
+  hpR1.svf_set(s_fc, BUTTER_Q); hpR2.svf_set(s_fc, BUTTER_Q);
+  aaA.svf_set((5400.0 + s_dim * 400.0) - s_depth * 1450.0, 0.82);
+  aaB.svf_set((4950.0 + s_dim * 350.0) - s_depth * 1350.0, 0.85);
+);
+coeffCounter += 1;
+
+inL = spl0;
+inR = spl1;
+
+// 1. Phase-Coherent LR4 24 dB/oct Crossover
+lowL  = lpL2.svf_lp(lpL1.svf_lp(inL));
+highL = hpL2.svf_hp(hpL1.svf_hp(inL));
+lowR  = lpR2.svf_lp(lpR1.svf_lp(inR));
+highR = hpR2.svf_hp(hpR1.svf_hp(inR));
+
+lowMono  = 0.5 * (lowL + lowR);
+highMono = 0.5 * (highL + highR);
+
+// 2. Pre-BBD JFET/NE570 Asymmetric Warmth & Glassy Air Shelf
+asym = highMono + 0.075 * highMono * highMono;
+driven = fast_tanh(asym * 1.38) / TANH_NORM;
+bbdIn = airShelf.shelf_proc(driven);
+
+// 3. Dual Ensemble LFO Network
+priHz = 0.15 * (40.0 ^ s_rate);
+secRatio = 0.42 + s_dim * (0.618 - 0.42);
+secOff   = 0.09 + s_dim * (0.14  - 0.09);
+secHz = priHz * secRatio + secOff;
+
+lfoPriPhase += priHz * invSr;
+lfoPriPhase >= 1.0 ? lfoPriPhase -= 1.0;
+lfoSecPhase += secHz * invSr;
+lfoSecPhase >= 1.0 ? lfoSecPhase -= 1.0;
+
+p1 = lfoPriPhase * TWO_PI;
+lfoPriVal = (sin(p1) + LFO_C3 * sin(3.0 * p1) + LFO_C5 * sin(5.0 * p1) + LFO_C7 * sin(7.0 * p1)) * LFO_NORM;
+lfoSecVal = sin(lfoSecPhase * TWO_PI);
+
+// 4. Dual-BBD Delay Modulation (Voice A: 7.2 ms, Voice B: 11.6 ms)
+depthMs = 0.40 + s_depth * 4.80;
+priScale = 0.85 + s_dim * (0.72 - 0.85);
+secScale = 0.24 + s_dim * (0.44 - 0.24);
+
+delayAMs = 7.2  + lfoPriVal * (depthMs * priScale)        + lfoSecVal * (depthMs * secScale);
+delayBMs = 11.6 - lfoPriVal * (depthMs * priScale * 0.92) + lfoSecVal * (depthMs * secScale * 0.85);
+
+fb = s_active * (0.13 + s_dim * (0.24 - 0.13));
+
+// Voice A
+bbdA.base[bbdA.widx] = bbdIn + fast_tanh(bbdA.lastOut * 0.92) * fb;
+rawA = bbdA.bbd_read(delayAMs);
+bbdA.widx = (bbdA.widx + 1) & bbdA.mask;
+voiceA = aaA.svf_lp(rawA);
+bbdA.lastOut = voiceA;
+
+// Voice B
+bbdB.base[bbdB.widx] = bbdIn + fast_tanh(bbdB.lastOut * 0.92) * fb;
+rawB = bbdB.bbd_read(delayBMs);
+bbdB.widx = (bbdB.widx + 1) & bbdB.mask;
+voiceB = aaB.svf_lp(rawB);
+bbdB.lastOut = voiceB;
+
+// 5. Stereo Ensemble Output Matrix & Clickless Buffered Bypass
+wetMaster = s_active * s_eLevel * 0.74;
+cross = 0.22 + s_dim * (0.38 - 0.22);
+
+wetStereoL =  wetMaster * (voiceA + cross * voiceB);
+wetStereoR = -wetMaster * (voiceB + cross * voiceA);
+wetMono    = (wetMaster * 0.62) * (voiceA + voiceB);
+
+wetL = wetMono + s_stereo * (wetStereoL - wetMono);
+wetR = wetMono + s_stereo * (wetStereoR - wetMono);
+
+procL = lowMono + highL + wetL;
+procR = lowMono + highR + wetR;
+
+spl0 = inL + s_active * (procL - inL);
+spl1 = inR + s_active * (procR - inR);
+
+@gfx 380 618
+function set_rgb(r, g, b, a) (
+  gfx_r = r / 255.0; gfx_g = g / 255.0; gfx_b = b / 255.0; gfx_a = a;
+);
+
+function draw_knob(cx, cy, radius, normVal, labelStr) local(ang, i, tAng, rIn, rOut, px, py) (
+  // Scale ticks
+  i = 0;
+  loop(11,
+    tAng = (-135.0 + i * 27.0) * PI / 180.0;
+    rIn = radius * 1.15;
+    rOut = radius * ((i == 0 || i == 5 || i == 10) ? 1.38 : 1.28);
+    set_rgb(10, 33, 56, (i == 0 || i == 5 || i == 10) ? 0.9 : 0.55);
+    gfx_line(cx + sin(tAng) * rIn, cy - cos(tAng) * rIn, cx + sin(tAng) * rOut, cy - cos(tAng) * rOut);
+    i += 1;
+  );
+
+  // Drop shadow & base skirt
+  set_rgb(7, 24, 41, 0.50);
+  gfx_circle(cx + 2, cy + 5, radius, 1, 1);
+  set_rgb(16, 20, 28, 1.0);
+  gfx_circle(cx, cy, radius, 1, 1);
+  set_rgb(52, 62, 76, 0.7);
+  gfx_circle(cx, cy, radius, 0, 1);
+
+  // Brushed aluminum top cap
+  set_rgb(206, 222, 236, 1.0);
+  gfx_circle(cx, cy, radius * 0.64, 1, 1);
+  set_rgb(245, 250, 255, 0.75);
+  gfx_circle(cx, cy, radius * 0.64, 0, 1);
+
+  // Pointer line
+  ang = (-135.0 + normVal * 270.0) * PI / 180.0;
+  set_rgb(255, 255, 255, 1.0);
+  gfx_line(cx + sin(ang) * radius * 0.22, cy - cos(ang) * radius * 0.22,
+           cx + sin(ang) * radius * 0.94, cy - cos(ang) * radius * 0.94);
+  gfx_line(cx + sin(ang) * radius * 0.22 + 1, cy - cos(ang) * radius * 0.22,
+           cx + sin(ang) * radius * 0.94 + 1, cy - cos(ang) * radius * 0.94);
+
+  // Label
+  set_rgb(9, 29, 51, 1.0);
+  gfx_setfont(1, "Arial", max(10, floor(radius * 0.44)), 'b');
+  gfx_measurestr(labelStr, tw, th);
+  gfx_x = cx - tw * 0.5;
+  gfx_y = cy + radius * 1.62;
+  gfx_drawstr(labelStr);
+);
+
+// Aspect-preserving scale
+scale = min(gfx_w / 380.0, gfx_h / 618.0);
+ox = (gfx_w - 380.0 * scale) * 0.5;
+oy = (gfx_h - 618.0 * scale) * 0.5;
+
+// Backdrop
+set_rgb(11, 13, 18, 1.0);
+gfx_rect(0, 0, gfx_w, gfx_h, 1);
+
+// Main Light-Blue Enclosure
+set_rgb(92, 174, 224, 1.0);
+gfx_roundrect(ox + 26 * scale, oy + 16 * scale, 328 * scale, 584 * scale, 18 * scale, 1);
+set_rgb(198, 234, 252, 0.75);
+gfx_roundrect(ox + 26 * scale, oy + 16 * scale, 328 * scale, 584 * scale, 18 * scale, 0);
+
+// Upper Control Deck
+set_rgb(112, 188, 232, 1.0);
+gfx_roundrect(ox + 42 * scale, oy + 34 * scale, 296 * scale, 160 * scale, 10 * scale, 1);
+set_rgb(34, 91, 135, 0.9);
+gfx_roundrect(ox + 42 * scale, oy + 34 * scale, 296 * scale, 160 * scale, 10 * scale, 0);
+
+// Top Header
+set_rgb(11, 34, 57, 0.95);
+gfx_setfont(1, "Arial", max(10, floor(11 * scale)), 'b');
+hdr = "BASS CHORUS ENSEMBLE  |  CE-3B";
+gfx_measurestr(hdr, tw, th);
+gfx_x = ox + 190 * scale - tw * 0.5;
+gfx_y = oy + 44 * scale;
+gfx_drawstr(hdr);
+
+// Knob positions
+kY = oy + 112 * scale;
+kR = 23 * scale;
+k1X = ox + 79  * scale;
+k2X = ox + 153 * scale;
+k3X = ox + 227 * scale;
+k4X = ox + 301 * scale;
+
+n1 = effect_level / 100.0;
+n2 = (low_filter_hz - 60.0) / 220.0;
+n3 = rate_norm / 100.0;
+n4 = depth_norm / 100.0;
+
+draw_knob(k1X, kY, kR, n1, "E. LEVEL");
+draw_knob(k2X, kY, kR, n2, "LOW FILTER");
+draw_knob(k3X, kY, kR, n3, "RATE");
+draw_knob(k4X, kY, kR, n4, "DEPTH");
+
+// Middle Bridge Deck
+set_rgb(104, 182, 228, 1.0);
+gfx_roundrect(ox + 42 * scale, oy + 206 * scale, 296 * scale, 92 * scale, 6 * scale, 1);
+set_rgb(43, 106, 153, 0.9);
+gfx_roundrect(ox + 42 * scale, oy + 206 * scale, 296 * scale, 92 * scale, 6 * scale, 0);
+
+// CHECK LED
+ledX = ox + 190 * scale;
+ledY = oy + 254 * scale;
+engaged = (bypass_sw < 0.5);
+breath = engaged ? (0.88 + 0.12 * lfoPriVal) : 0.0;
+
+set_rgb(9, 29, 51, 1.0);
+gfx_setfont(1, "Arial", max(9, floor(10 * scale)), 'b');
+gfx_measurestr("CHECK", tw, th);
+gfx_x = ledX - tw * 0.5; gfx_y = oy + 216 * scale;
+gfx_drawstr("CHECK");
+
+set_rgb(24, 58, 87, 1.0);
+gfx_circle(ledX, ledY, 14 * scale, 1, 1);
+set_rgb(180, 195, 210, 1.0);
+gfx_circle(ledX, ledY, 11 * scale, 1, 1);
+engaged ? (
+  set_rgb(239, 68, 68, 0.28 * breath);
+  gfx_circle(ledX, ledY, 26 * scale, 1, 1);
+  set_rgb(255, 64, 64, 0.95);
+) : (
+  set_rgb(80, 14, 14, 1.0);
+);
+gfx_circle(ledX, ledY, 8 * scale, 1, 1);
+
+// Output B Stereo Toggle & Voicing Badge
+set_rgb(9, 29, 51, 1.0);
+gfx_setfont(1, "Arial", max(8, floor(9 * scale)), 'b');
+gfx_x = ox + 52 * scale; gfx_y = oy + 220 * scale; gfx_drawstr("< OUTPUT A (MONO)");
+set_rgb(9, 29, 51, (stereo_mode < 0.5) ? 1.0 : 0.55);
+gfx_x = ox + 52 * scale; gfx_y = oy + 272 * scale;
+gfx_drawstr((stereo_mode < 0.5) ? "< OUTPUT B (STEREO)" : "< OUTPUT B (MONO)");
+
+voicX = ox + 242 * scale; voicY = oy + 268 * scale; voicW = 86 * scale; voicH = 22 * scale;
+(voicing >= 0.5) ? set_rgb(11, 34, 57, 0.90) : set_rgb(11, 34, 57, 0.16);
+gfx_roundrect(voicX, voicY, voicW, voicH, 4 * scale, 1);
+(voicing >= 0.5) ? set_rgb(224, 244, 255, 1.0) : set_rgb(9, 29, 51, 1.0);
+vStr = (voicing >= 0.5) ? "DIMENSION" : "CLASSIC";
+gfx_measurestr(vStr, tw, th);
+gfx_x = voicX + (voicW - tw) * 0.5; gfx_y = voicY + (voicH - th) * 0.5;
+gfx_drawstr(vStr);
+
+// Hinged Rubber Footswitch Treadle
+ftX = ox + 42 * scale; ftY = oy + 310 * scale; ftW = 296 * scale; ftH = 272 * scale;
+set_rgb(24, 66, 102, 1.0);
+gfx_roundrect(ftX, ftY, ftW, ftH, 12 * scale, 1);
+set_rgb(26, 30, 38, 1.0);
+gfx_roundrect(ftX + 10 * scale, ftY + 10 * scale, ftW - 20 * scale, ftH - 44 * scale, 8 * scale, 1);
+
+// Nameplate
+set_rgb(18, 22, 30, 1.0);
+gfx_roundrect(ftX + 24 * scale, ftY + 68 * scale, ftW - 48 * scale, 88 * scale, 5 * scale, 1);
+set_rgb(232, 246, 255, 1.0);
+gfx_setfont(1, "Arial", max(14, floor(20 * scale)), 'b');
+np1 = "Chorus Ensemble";
+gfx_measurestr(np1, tw, th);
+gfx_x = ox + 190 * scale - tw * 0.5; gfx_y = ftY + 84 * scale;
+gfx_drawstr(np1);
+
+set_rgb(141, 208, 245, 1.0);
+gfx_setfont(1, "Arial", max(9, floor(10 * scale)), 'b');
+np2 = "LOWTIDE CE-3B  |  BASS";
+gfx_measurestr(np2, tw, th);
+gfx_x = ox + 190 * scale - tw * 0.5; gfx_y = ftY + 124 * scale;
+gfx_drawstr(np2);
+
+// State legend
+set_rgb(220, 240, 255, 0.9);
+gfx_setfont(1, "Arial", max(8, floor(9 * scale)), 'b');
+stStr = engaged ? "ENSEMBLE ENGAGED - CLICK TO BYPASS" : "BUFFERED BYPASS - CLICK TO ENGAGE";
+gfx_measurestr(stStr, tw, th);
+gfx_x = ox + 190 * scale - tw * 0.5; gfx_y = ftY + ftH - 24 * scale;
+gfx_drawstr(stStr);
+
+// Mouse Handling (Knobs, Output B, Voicing, Footswitch)
+clickDown = (mouse_cap & 1) && !(prevMouseCap & 1);
+clickHeld = (mouse_cap & 1);
+
+clickDown ? (
+  dragKnob = 0;
+  hitR = kR * 1.4;
+  (abs(mouse_x - k1X) < hitR && abs(mouse_y - kY) < hitR) ? (dragKnob = 1; dragStartY = mouse_y; dragStartVal = effect_level;) :
+  (abs(mouse_x - k2X) < hitR && abs(mouse_y - kY) < hitR) ? (dragKnob = 2; dragStartY = mouse_y; dragStartVal = low_filter_hz;) :
+  (abs(mouse_x - k3X) < hitR && abs(mouse_y - kY) < hitR) ? (dragKnob = 3; dragStartY = mouse_y; dragStartVal = rate_norm;) :
+  (abs(mouse_x - k4X) < hitR && abs(mouse_y - kY) < hitR) ? (dragKnob = 4; dragStartY = mouse_y; dragStartVal = depth_norm;) :
+  (mouse_x >= ox + 48 * scale && mouse_x <= ox + 156 * scale && mouse_y >= oy + 266 * scale && mouse_y <= oy + 296 * scale) ? (
+    stereo_mode = (stereo_mode < 0.5) ? 1 : 0;
+    slider_automate(slider5);
+  ) :
+  (mouse_x >= voicX && mouse_x <= voicX + voicW && mouse_y >= voicY && mouse_y <= voicY + voicH) ? (
+    voicing = (voicing < 0.5) ? 1 : 0;
+    slider_automate(slider6);
+  ) :
+  (mouse_x >= ftX && mouse_x <= ftX + ftW && mouse_y >= ftY && mouse_y <= ftY + ftH) ? (
+    bypass_sw = (bypass_sw < 0.5) ? 1 : 0;
+    slider_automate(slider7);
+  );
+);
+
+clickHeld && dragKnob > 0 ? (
+  sens = (mouse_cap & 8) ? 0.15 : 0.65;
+  dy = (dragStartY - mouse_y) * sens;
+  dragKnob == 1 ? ( effect_level  = min(max(dragStartVal + dy, 0.0), 100.0); slider_automate(slider1); ) :
+  dragKnob == 2 ? ( low_filter_hz = min(max(dragStartVal + dy * 1.6, 60.0), 280.0); slider_automate(slider2); ) :
+  dragKnob == 3 ? ( rate_norm     = min(max(dragStartVal + dy, 0.0), 100.0); slider_automate(slider3); ) :
+  dragKnob == 4 ? ( depth_norm    = min(max(dragStartVal + dy, 0.0), 100.0); slider_automate(slider4); );
+);
+
+!clickHeld ? dragKnob = 0;
+prevMouseCap = mouse_cap;

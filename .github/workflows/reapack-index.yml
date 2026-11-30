@@ -1,0 +1,40 @@
+name: Update ReaPack Index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Effects/**'
+      - 'Scripts/**'
+      - '.reapack-index.conf'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  reapack-index:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install reapack-index
+        run: gem install reapack-index
+
+      - name: Run reapack-index
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          reapack-index --strict --commit --url-template "https://github.com/${{ github.repository }}/raw/\$commit/\$path"
+
+      - name: Push updated index.xml
+        run: git push
