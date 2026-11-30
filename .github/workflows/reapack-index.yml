@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - 'Effects/**'
-      - 'Scripts/**'
+      - 'ReaScripts/**'
       - '.reapack-index.conf'
       - 'README.md'
   workflow_dispatch:

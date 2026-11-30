@@ -11,7 +11,7 @@ If you use [ReaPack](https://reapack.com/), you can install the **64-bit JSFX** 
 1. Open **REAPER** → **Extensions → ReaPack → Import repositories...**
 2. Paste the raw `index.xml` URL from your GitHub repository:
    ```text
-   https://raw.githubusercontent.com/<YOUR_USER>/<YOUR_REPO>/main/index.xml
+   https://raw.githubusercontent.com/HEXCODE89/lowtide-ce-3b---vst3-bass-chorus-ensemble/main/index.xml
    ```
 3. Go to **Extensions → ReaPack → Browse packages**, search `LowTide CE-3B`, mark both packages for install, and click **Apply**.
 4. Insert **`JS: LowTide CE-3B Bass Chorus Ensemble`** on any bass track, or bind the Action **`LowTide CE-3B - Insert on Selected Tracks`** to a shortcut/toolbar button.

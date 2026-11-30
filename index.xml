@@ -15,11 +15,11 @@
       </metadata>
       <version name="1.0.0" author="HGTech" time="2026-11-29T20:25:00Z">
         <changelog><![CDATA[Initial ReaPack release (v1.0.0) with full 64-bit LR4 + Dual-BBD DSP engine and interactive CE-3B stompbox UI.]]></changelog>
-        <source>https://github.com/OWNER/REPO/raw/main/Effects/LowTide%20CE-3B%20Bass%20Chorus%20Ensemble.jsfx</source>
+        <source>https://github.com/HEXCODE89/lowtide-ce-3b---vst3-bass-chorus-ensemble/raw/main/Effects/LowTide%20CE-3B%20Bass%20Chorus%20Ensemble.jsfx</source>
       </version>
     </reapack>
   </category>
-  <category name="Scripts/LowTide CE-3B">
+  <category name="ReaScripts">
     <reapack name="LowTide CE-3B - Insert on Selected Tracks.lua" type="script" desc="LowTide CE-3B - Insert on Selected Tracks">
       <metadata>
         <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
@@ -34,7 +34,7 @@
       </metadata>
       <version name="1.0.0" author="HGTech" time="2026-11-29T20:25:00Z">
         <changelog><![CDATA[Initial ReaPack release (v1.0.0).]]></changelog>
-        <source main="main">https://github.com/OWNER/REPO/raw/main/Scripts/LowTide%20CE-3B/LowTide%20CE-3B%20-%20Insert%20on%20Selected%20Tracks.lua</source>
+        <source main="main">https://github.com/HEXCODE89/lowtide-ce-3b---vst3-bass-chorus-ensemble/raw/main/ReaScripts/LowTide%20CE-3B%20-%20Insert%20on%20Selected%20Tracks.lua</source>
       </version>
     </reapack>
   </category>

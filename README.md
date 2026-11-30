@@ -22,12 +22,12 @@ Modeled after the classic light-blue Boss Bass Chorus Ensemble lineage, **LowTid
 
 ### Option A: 1-Click Install via ReaPack (JSFX + Companion Action)
 
-This repository follows the official [ReaPack Packaging Specification](https://github.com/cfillion/reapack-index/wiki/Packaging-Documentation) and ships both a zero-dependency **64-bit JSFX effect** (`Effects/LowTide CE-3B Bass Chorus Ensemble.jsfx` with interactive stompbox `@gfx` UI) and a **Quick Insert ReaScript** (`Scripts/LowTide CE-3B/LowTide CE-3B - Insert on Selected Tracks.lua`).
+This repository follows the official [ReaPack Packaging Specification](https://github.com/cfillion/reapack-index/wiki/Packaging-Documentation) and ships both a zero-dependency **64-bit JSFX effect** (`Effects/LowTide CE-3B Bass Chorus Ensemble.jsfx` with interactive stompbox `@gfx` UI) and a **Quick Insert ReaScript** (`ReaScripts/LowTide CE-3B - Insert on Selected Tracks.lua`).
 
 1. In **REAPER**, go to **Extensions → ReaPack → Import repositories...**
 2. Paste your repository's raw `index.xml` URL:
    ```text
-   https://raw.githubusercontent.com/<YOUR_USER>/<YOUR_REPO>/main/index.xml
+   https://raw.githubusercontent.com/HEXCODE89/lowtide-ce-3b---vst3-bass-chorus-ensemble/main/index.xml
    ```
 3. Open **Extensions → ReaPack → Browse packages**, search for **`LowTide CE-3B`**, right-click → **Install**, and click **Apply**.
 4. Insert **`JS: LowTide CE-3B Bass Chorus Ensemble`** on any bass track (or run the installed Action **`LowTide CE-3B - Insert on Selected Tracks`**).
@@ -73,12 +73,11 @@ chmod +x scripts/build-unix.sh
 
 ```text
 ├── index.xml                        # ReaPack repository index (auto-updated by reapack-index CI)
-├── .reapack-index.conf              # reapack-index configuration (scans Effects/ and Scripts/)
+├── .reapack-index.conf              # reapack-index configuration (scans Effects/ and ReaScripts/)
 ├── Effects/
 │   └── LowTide CE-3B Bass Chorus Ensemble.jsfx  # 64-bit ReaPack JSFX + interactive stompbox @gfx UI
-├── Scripts/
-│   └── LowTide CE-3B/
-│       └── LowTide CE-3B - Insert on Selected Tracks.lua  # ReaPack Action List script
+├── ReaScripts/
+│   └── LowTide CE-3B - Insert on Selected Tracks.lua  # ReaPack Action List script
 ├── CMakeLists.txt                   # JUCE 8 CMake build (VST3, AU, Standalone, DSP Tests)
 ├── CMakePresets.json                # Cross-platform CMake presets (Windows/macOS/Linux)
 ├── plugin/
